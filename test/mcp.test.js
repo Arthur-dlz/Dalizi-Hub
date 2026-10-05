@@ -58,7 +58,7 @@ test("the stdio MCP server exposes exactly four tools and fails closed", async (
     assert.deepEqual(Object.keys(dispatchTool.inputSchema.properties).sort(), ["agent", "effort", "model", "project", "request_id", "task"]);
     assert.deepEqual(Object.keys(getTool.inputSchema.properties), ["job_id"]);
     assert.deepEqual(Object.keys(cardTool.inputSchema.properties), ["job_id"]);
-    assert.deepEqual(Object.keys(boardTool.inputSchema.properties), []);
+    assert.deepEqual(Object.keys(boardTool.inputSchema.properties), ["project"]);
     assert.equal(cardTool._meta.ui.resourceUri, TASK_CARD_RESOURCE_URI);
     assert.equal(cardTool.annotations.readOnlyHint, true);
     assert.equal(boardTool._meta.ui.resourceUri, BOARD_RESOURCE_URI);
@@ -284,7 +284,7 @@ test("render_board publishes {jobs, board_url, read_token, generated_at, notice}
     assert.equal(boardTool.annotations.readOnlyHint, true);
     assert.equal(boardTool._meta.ui.resourceUri, BOARD_RESOURCE_URI);
     assert.equal(boardTool.inputSchema.type, "object");
-    assert.deepEqual(Object.keys(boardTool.inputSchema.properties), []);
+    assert.deepEqual(Object.keys(boardTool.inputSchema.properties), ["project"]);
     assert.match(boardTool.description, /read-only resource|dlz:\/\/board/);
 
     // board UI 资源：mimeType text/html;profile=mcp-app；CSP 白名单恰好一个 origin，
@@ -299,7 +299,10 @@ test("render_board publishes {jobs, board_url, read_token, generated_at, notice}
     // render_board structuredContent 契约：token 经本已认证工具调用动态下发
     const rendered = await client.callTool({ name: "render_board", arguments: {} });
     assert.equal(rendered.isError, undefined);
-    assert.deepEqual(Object.keys(rendered.structuredContent).sort(), ["board_url", "generated_at", "jobs", "notice", "read_token"]);
+    assert.deepEqual(Object.keys(rendered.structuredContent).sort(), ["board_url", "focus_project", "generated_at", "jobs", "notice", "read_token"]);
+    // P7：不带 project 调用 → focus_project 为 null，jobs 仍为数组（服务端不过滤）
+    assert.equal(rendered.structuredContent.focus_project, null);
+    assert.ok(Array.isArray(rendered.structuredContent.jobs));
     assert.equal(rendered.structuredContent.read_token, readToken);
     assert.equal(rendered.structuredContent.board_url, `http://127.0.0.1:18490/board?read_token=${readToken}`);
     assert.equal(rendered.structuredContent.notice, null);
@@ -319,6 +322,12 @@ test("render_board publishes {jobs, board_url, read_token, generated_at, notice}
     });
     // text 内容与 structuredContent 同源（同一已认证通道）
     assert.deepEqual(JSON.parse(rendered.content[0].text), rendered.structuredContent);
+
+    // P7：带 project 调用 → 原样回显 focus_project，且服务端不回滤（jobs 数量不变）
+    const focused = await client.callTool({ name: "render_board", arguments: { project: "wxmp" } });
+    assert.equal(focused.isError, undefined);
+    assert.equal(focused.structuredContent.focus_project, "wxmp");
+    assert.equal(focused.structuredContent.jobs.length, rendered.structuredContent.jobs.length);
 
     // dlz://board：固定 URI 只读资源，载荷与 listBoard 契约一致
     const read = await client.readResource({ uri: "dlz://board" });

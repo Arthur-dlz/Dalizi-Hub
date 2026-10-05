@@ -231,8 +231,10 @@ export function createMcpServer(dispatcher, environment = process.env) {
   // P5 CH3：render_board（蓝图 §12.3）。只读；structuredContent 动态下发 board_url +
   // read_token（query param 携带，仅本已认证通道可见）；未配置只读凭据时二者为 null 并
   // 显式声明降级（widget 走 dlz://board 资源轮询）。不替代 render_task_card（单 job 不变）。
-  const boardTool = async () => {
+  const boardTool = async (args) => {
     try {
+      // P7：焦点项目透传回显，服务端不回滤，过滤发生在 widget render 层。
+      const focusProject = typeof args?.project === "string" && args.project.length > 0 ? args.project : null;
       const board = await listBoard();
       const jobs = (Array.isArray(board?.jobs) ? board.jobs : []).map(summarizeBoardJob);
       const readToken = configuredBoardReadToken(environment);
@@ -243,6 +245,7 @@ export function createMcpServer(dispatcher, environment = process.env) {
           board_url: null,
           read_token: null,
           generated_at: generatedAt,
+          focus_project: focusProject,
           notice: "未配置只读凭据（DISPATCHER_HTTP_READ_TOKEN）：board_url/read_token 不可用，widget 经 dlz://board 资源轮询（约 2s）取数。",
         }
         : {
@@ -250,6 +253,7 @@ export function createMcpServer(dispatcher, environment = process.env) {
           board_url: `${BOARD_HTTP_ORIGIN}/board?read_token=${encodeURIComponent(readToken)}`,
           read_token: readToken,
           generated_at: generatedAt,
+          focus_project: focusProject,
           notice: null,
         };
       return { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent };
@@ -261,8 +265,8 @@ export function createMcpServer(dispatcher, environment = process.env) {
     "render_board",
     {
       title: "Render Dispatcher board",
-      description: "Render the aggregated Dispatcher board (all non-terminal jobs plus a bounded newest-first terminal window); the board refreshes itself through the local SSE endpoint when reachable, otherwise through the dlz://board read-only resource. This tool dispatches nothing and modifies no job.",
-      inputSchema: z.object({}),
+      description: "Render the aggregated Dispatcher board (all non-terminal jobs plus a bounded newest-first terminal window); the board refreshes itself through the local SSE endpoint when reachable, otherwise through the dlz://board read-only resource. This tool dispatches nothing and modifies no job. Optional \"project\" is echoed back as focus_project so the board UI can preselect that project filter; the server never filters jobs.",
+      inputSchema: z.object({ project: z.string().min(1).max(64).optional() }),
       annotations: { readOnlyHint: true },
       _meta: { ui: { resourceUri: BOARD_RESOURCE_URI } },
     },
