@@ -65,6 +65,14 @@
     /* 底部数据源声明（禁区 setChannel 写入）：与实际通道一致，降级时如实标注。 */
     #channel { margin: 12px 0 0; color: var(--dlz-text-3); font-size: 11px; }
 
+    /* ---------- 项目过滤 chips（P7）：仅作用于终态列的纯前端 render 级过滤 ---------- */
+    .project-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    .project-bar[hidden] { display: none; }
+    .chip { border: 1px solid var(--dlz-border); background: var(--dlz-bg-2); color: var(--dlz-text-2); border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 11px; cursor: pointer; }
+    .chip:hover { border-color: var(--dlz-blue-fg); }
+    .chip.active { background: var(--dlz-blue-bg); color: var(--dlz-blue-fg); border-color: var(--dlz-blue-fg); font-weight: 600; }
+    .chip .chip-count { opacity: .75; margin-left: 3px; }
+
     /* ---------- 垂直 spine 阶段带（ZCode RunPhaseList 语言：组灯 + 行卡） ---------- */
     .spine { display: flex; flex-direction: column; gap: 2px; }
     .stage { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 9px; }
@@ -139,6 +147,7 @@
     </div>
     <span id="connection" class="badge pending">初始化…</span>
   </header>
+  <nav id="project-bar" class="project-bar" hidden></nav>
   <p id="notice" role="status" hidden></p>
   <p id="truncation" hidden></p>
   <main class="spine" id="board_root">
@@ -192,6 +201,7 @@
     const boardRoot = document.getElementById("board_root");
     const terminalSub = document.getElementById("terminal-sub");
     const terminalToggle = document.getElementById("terminal-toggle");
+    const projectBar = document.getElementById("project-bar");
     const columnBodies = new Map();
     for (const key of ["queued", "active", "terminal"]) {
       columnBodies.set(key, document.getElementById(`column-${key}`));
@@ -208,6 +218,7 @@
     const expandedJobs = new Set();
     const collapsedJobs = new Set();
     let terminalShowAll = false;
+    let projectFilter = null; // 终态列项目过滤（null = 全部；会话级，重载复位）
     let source = null;
     let elapsedTimer = null;
     let reconnectTimer = null;
@@ -479,7 +490,47 @@
       return details;
     }
 
+    // 项目过滤 chips（P7）：从 jobs 统计 project → count（缺失归「—」）；「全部(总N)」
+    // + 各项目按 count 降序、同 count 按名字升序；选中项加 .active。仅作用终态列，
+    // queued/active 全量可见。projectFilter 指向不存在的项目时自动复位（未知 focus 降级为全部）。
+    function renderChips() {
+      const counts = new Map();
+      for (const task of jobs.values()) {
+        const name = typeof task.project === "string" && task.project.length > 0 ? task.project : "—";
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      if (projectFilter !== null && !counts.has(projectFilter)) projectFilter = null;
+      if (jobs.size === 0) {
+        projectBar.hidden = true;
+        projectBar.replaceChildren();
+        return;
+      }
+      projectBar.hidden = false;
+      const makeChip = (label, value, count) => {
+        const active = value === (projectFilter ?? "");
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = active ? "chip active" : "chip";
+        chip.dataset.project = value;
+        chip.textContent = label;
+        const countSpan = document.createElement("span");
+        countSpan.className = "chip-count";
+        countSpan.textContent = String(count);
+        chip.append(countSpan);
+        chip.onclick = () => {
+          projectFilter = value === "" ? null : value;
+          render();
+        };
+        return chip;
+      };
+      const chips = [makeChip("全部", "", jobs.size)];
+      const projects = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      for (const [name, count] of projects) chips.push(makeChip(name, name, count));
+      projectBar.replaceChildren(...chips);
+    }
+
     function render() {
+      renderChips();
       const buckets = new Map([["queued", []], ["active", []], ["terminal", []]]);
       for (const task of jobs.values()) buckets.get(columnOf(task.status)).push(task);
       for (const [key, body] of columnBodies) {
@@ -495,9 +546,12 @@
           body.replaceChildren(empty);
         } else if (key === "terminal") {
           // 终态带摘要（完成/失败分布，失败红字钉住）+ 收拢开关（开关留头部，行区只放行卡）。
-          const failed = list.filter((task) => task.status === "FAILED").length;
-          const done = list.filter((task) => task.status === "COMPLETED").length;
+          // P7：项目过滤仅作用于终态列（queued/active 全量）；摘要/露 5 条/展开其余均改用 filtered。
+          const filtered = projectFilter === null ? list : list.filter((t) => (typeof t.project === "string" && t.project.length > 0 ? t.project : "—") === projectFilter);
+          const failed = filtered.filter((task) => task.status === "FAILED").length;
+          const done = filtered.filter((task) => task.status === "COMPLETED").length;
           terminalSub.replaceChildren();
+          if (projectFilter !== null) terminalSub.append(document.createTextNode(`项目 ${projectFilter} · `));
           terminalSub.append(document.createTextNode(`完成 ${done}`));
           if (failed > 0) {
             const bad = document.createElement("span");
@@ -505,16 +559,25 @@
             bad.textContent = ` · 失败 ${failed}`;
             terminalSub.append(bad);
           }
-          const visible = terminalShowAll ? list : list.slice(0, TERMINAL_VISIBLE_LIMIT);
-          terminalToggle.hidden = list.length <= TERMINAL_VISIBLE_LIMIT;
-          terminalToggle.textContent = terminalShowAll ? "收拢" : `展开其余 ${list.length - TERMINAL_VISIBLE_LIMIT} 条`;
-          body.replaceChildren(...visible.map((task) => createJobRow(task, key)));
+          if (count) count.textContent = String(filtered.length);
+          if (filtered.length === 0) {
+            terminalToggle.hidden = true;
+            const empty = document.createElement("p");
+            empty.className = "empty";
+            empty.textContent = "（该项目无终态任务）";
+            body.replaceChildren(empty);
+          } else {
+            const visible = terminalShowAll ? filtered : filtered.slice(0, TERMINAL_VISIBLE_LIMIT);
+            terminalToggle.hidden = filtered.length <= TERMINAL_VISIBLE_LIMIT;
+            terminalToggle.textContent = terminalShowAll ? "收拢" : `展开其余 ${filtered.length - TERMINAL_VISIBLE_LIMIT} 条`;
+            body.replaceChildren(...visible.map((task) => createJobRow(task, key)));
+          }
         } else {
           body.replaceChildren(...list.map((task) => createJobRow(task, key)));
         }
       }
       truncation.hidden = false;
-      truncation.textContent = `当前 ${jobs.size} 张卡`;
+      truncation.textContent = `当前 ${jobs.size} 张卡${projectFilter !== null ? " · 已按项目过滤" : ""}`;
     }
     terminalToggle.onclick = () => { terminalShowAll = !terminalShowAll; render(); };
     function renderTruncation(board) {
@@ -724,6 +787,8 @@
     function onToolResult(structured) {
       const payload = structured !== null && typeof structured === "object" ? structured : {};
       replaceJobs(Array.isArray(payload.jobs) ? payload.jobs : []);
+      const focusProject = typeof payload.focus_project === "string" && payload.focus_project.length > 0 ? payload.focus_project : null;
+      if (projectFilter === null && focusProject !== null) projectFilter = focusProject;
       render();
       const noticeText = typeof payload.notice === "string" && payload.notice.length > 0 ? payload.notice : null;
       const token = typeof payload.read_token === "string" && payload.read_token.length > 0 ? payload.read_token : null;
