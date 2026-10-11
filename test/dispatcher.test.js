@@ -448,8 +448,8 @@ test("T6: concurrent jobs on a shared store keep isolated per-job seq and event 
     ]);
     assert.notEqual(receipt1.job_id, receipt2.job_id);
     const [job1, job2] = await Promise.all([
-      waitFor(() => first.get(receipt1.job_id)),
-      waitFor(() => second.get(receipt2.job_id)),
+      waitSnapshot(() => first.get(receipt1.job_id), (j) => j.status === "COMPLETED" && j.completion_evidence, "first terminal update"),
+      waitSnapshot(() => second.get(receipt2.job_id), (j) => j.status === "COMPLETED" && j.completion_evidence, "second terminal update"),
     ]);
     assert.equal(job1.status, "COMPLETED");
     assert.equal(job2.status, "COMPLETED");
