@@ -137,3 +137,7 @@ client is validated.
 - `docs/handoff/ASSET_INVENTORY.md` — code index
 - `docs/impl/IMPLEMENTATION.md` — implementation / technical design
 - `docs/handoff/V1-POST-CLOSEOUT-INVENTORY-2026-10-01.md` — post-closeout inventory
+
+## License
+
+MITNC-1.0 (MIT + NO CLAUDE). See [LICENSE](LICENSE).
